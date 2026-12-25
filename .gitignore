@@ -36,6 +36,9 @@ logs/
 Thumbs.db
 *.log
 
+# --- Super Admin local backups (contain user data) ---
+superadmin_backups/
+
 # --- Local temp / scratch copies ---
 *.tmp
 *.tmp.*

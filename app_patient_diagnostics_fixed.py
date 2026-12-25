@@ -38,6 +38,40 @@ st.set_page_config(
     initial_sidebar_state="auto",
 )
 
+
+# ---------------------------------------------------------
+# Frontend access gate: the token is set only in the backend
+# app's secrets, so pausing/rotating it locks access instantly.
+# ---------------------------------------------------------
+def _frontend_access_allowed() -> bool:
+    expected = ""
+    try:
+        expected = str(
+            st.secrets.get("frontend", {}).get("access_token", "")
+            or os.environ.get("IHS_FRONTEND_ACCESS_TOKEN", "")
+        ).strip()
+    except Exception:
+        expected = str(os.environ.get("IHS_FRONTEND_ACCESS_TOKEN", "")).strip()
+    if not expected:
+        return True  # Local / standalone development without a token.
+    try:
+        supplied = str(st.query_params.get("access_token", "")).strip()
+    except Exception:
+        supplied = ""
+    return hmac.compare_digest(expected, supplied)
+
+
+if not _frontend_access_allowed():
+    st.markdown(
+        "<div style='min-height:70vh;display:flex;align-items:center;justify-content:center;"
+        "font-family:system-ui,sans-serif;color:#374151;'>"
+        "<div style='text-align:center;padding:24px;'>"
+        "<div style='font-size:1.1rem;font-weight:600;'>Application unavailable</div>"
+        "</div></div>",
+        unsafe_allow_html=True,
+    )
+    st.stop()
+
 BASE_DIR = Path(__file__).resolve().parent
 STARTUP_SCREEN_1 = BASE_DIR / "assets" / "startup_screen_1.png"
 STARTUP_SCREEN_2 = BASE_DIR / "assets" / "startup_screen_2.png"
@@ -1568,6 +1602,12 @@ if "active_page" not in st.session_state:
 
 if "current_user" not in st.session_state:
     st.session_state.current_user = {}
+
+if "superadmin_logged_in" not in st.session_state:
+    st.session_state.superadmin_logged_in = False
+
+if "superadmin_identity" not in st.session_state:
+    st.session_state.superadmin_identity = ""
 
 LEGACY_USER_HEADERS = [
     "user_id",
@@ -4226,6 +4266,20 @@ def profile_photo_path(user: dict[str, str]) -> Path:
     return DEFAULT_MALE_PROFILE_FILE
 
 
+def _require_user_sheet_connection() -> bool:
+    sheet_ready, sheet_error = google_sheet_ready()
+    if not sheet_ready:
+        st.error("Google Sheets connection/setup failed.")
+        st.info(
+            "The app found its local Google Sheets configuration, but could not "
+            "finish opening or preparing the user database. See the exact cause below."
+        )
+        with st.expander("Technical error", expanded=True):
+            st.code(sheet_error)
+        return False
+    return True
+
+
 def login_page() -> None:
     # UI VERSION: USER_TYPE_INSIDE_LOGIN_FORM_V3
     left, center, right = st.columns([0.65, 1.35, 1.0], gap="large")
@@ -4237,17 +4291,6 @@ def login_page() -> None:
             "<p class='login-subtitle'>Sign in with the username and password issued by your clinic or administrator.</p>",
             unsafe_allow_html=True,
         )
-
-        sheet_ready, sheet_error = google_sheet_ready()
-        if not sheet_ready:
-            st.error("Google Sheets connection/setup failed.")
-            st.info(
-                "The app found its local Google Sheets configuration, but could not "
-                "finish opening or preparing the user database. See the exact cause below."
-            )
-            with st.expander("Technical error", expanded=True):
-                st.code(sheet_error)
-            st.stop()
 
         login_tab, signup_tab = st.tabs(["Log in", "Sign up / Registration"])
 
@@ -4285,6 +4328,23 @@ def login_page() -> None:
             if submitted:
                 if not identifier.strip() or not password:
                     st.warning("Enter your username/email and password.")
+                elif (
+                    login_user_type == "Others"
+                    and clean_text(login_other_user_type).casefold().replace(" ", "").replace("-", "").replace("_", "") == "superadmin"
+                ):
+                    from superadmin_panel import authenticate_superadmin
+
+                    sa_ok, sa_identity = authenticate_superadmin(identifier, password)
+                    if sa_ok:
+                        st.session_state.superadmin_logged_in = True
+                        st.session_state.superadmin_identity = sa_identity
+                        st.session_state.logged_in = False
+                        st.session_state.current_user = {}
+                        st.rerun()
+                    else:
+                        st.error("Incorrect username, email, or password.")
+                elif not _require_user_sheet_connection():
+                    return
                 else:
                     try:
                         user = find_user(identifier)
@@ -4414,6 +4474,8 @@ def login_page() -> None:
                     )
 
                 if reset_submitted:
+                    if not _require_user_sheet_connection():
+                        return
                     if (
                         not reset_user_id.strip()
                         or not reset_identifier.strip()
@@ -4449,6 +4511,8 @@ def login_page() -> None:
 
 
         with signup_tab:
+            if not _require_user_sheet_connection():
+                return
             st.markdown(
                 """
                 <style>
@@ -13858,8 +13922,40 @@ try:
 except Exception:
     _portal_view = ""
 
+def superadmin_context() -> dict:
+    return {
+        "get_users_worksheet": get_users_worksheet,
+        "get_all_users": get_all_users,
+        "get_all_patients": get_all_patients,
+        "list_service_subscriptions": list_service_subscriptions,
+        "_invalidate_sheet_cache": _invalidate_sheet_cache,
+        "USER_HEADERS": USER_HEADERS,
+        "USER_TYPE_OPTIONS": USER_TYPE_OPTIONS,
+        "CLINIC_TYPE_OPTIONS": CLINIC_TYPE_OPTIONS,
+        "hash_password": hash_password,
+        "generate_unique_user_id": generate_unique_user_id,
+        "normalize_username": normalize_username,
+        "normalize_email": normalize_email,
+        "BASE_DIR": BASE_DIR,
+    }
+
+
+from superadmin_panel import is_app_wiped
+
 if _portal_view == "doctors":
     doctor_portal_page()
+elif st.session_state.superadmin_logged_in:
+    from superadmin_panel import render_restore_screen, render_superadmin_panel
+
+    _sa_ctx = superadmin_context()
+    if is_app_wiped(_sa_ctx):
+        render_restore_screen(_sa_ctx)
+    else:
+        render_superadmin_panel(_sa_ctx)
+elif is_app_wiped(superadmin_context()):
+    from superadmin_panel import render_wiped_login_page
+
+    render_wiped_login_page(superadmin_context())
 elif not st.session_state.startup_intro_complete:
     startup_intro_page()
 elif not st.session_state.logged_in:
