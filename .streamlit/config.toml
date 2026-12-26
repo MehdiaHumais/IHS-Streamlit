@@ -12,3 +12,6 @@ font = "sans serif"
 # uses no inotify watches, keeps auto-reload working, and removes that noise.
 [server]
 fileWatcherType = "poll"
+# Allow the separate frontend app to embed this backend in an iframe.
+enableCORS = false
+enableXsrfProtection = false
