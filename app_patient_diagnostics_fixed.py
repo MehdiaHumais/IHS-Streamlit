@@ -13956,6 +13956,10 @@ elif is_app_wiped(superadmin_context()):
     from superadmin_panel import render_wiped_login_page
 
     render_wiped_login_page(superadmin_context())
+elif _portal_view in {"login", "register"}:
+    # Entry points linked from the thin frontend shell.
+    st.session_state.startup_intro_complete = True
+    login_page()
 elif not st.session_state.startup_intro_complete:
     startup_intro_page()
 elif not st.session_state.logged_in:

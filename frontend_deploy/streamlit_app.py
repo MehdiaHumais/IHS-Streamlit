@@ -98,26 +98,42 @@ elif not _backend_online(BACKEND_URL):
         st.session_state.pop("frontend_health_check", None)
         st.rerun()
 else:
-    # Forward non-sensitive query parameters (e.g. ?view=doctors) to the backend.
-    forwarded = {
-        key: value
-        for key, value in st.query_params.items()
-        if key not in {"access_token"}
-    }
-    if ACCESS_TOKEN:
-        forwarded["access_token"] = ACCESS_TOKEN
-    suffix = ("?" + urllib.parse.urlencode(forwarded)) if forwarded else ""
-    frame_url = BACKEND_URL + suffix
+    def _app_url(view: str | None = None) -> str:
+        # Forward non-sensitive query parameters (e.g. ?view=doctors) to the backend.
+        forwarded = {
+            key: value
+            for key, value in st.query_params.items()
+            if key not in {"access_token", "view"}
+        }
+        if view:
+            forwarded["view"] = view
+        elif st.query_params.get("view"):
+            forwarded["view"] = st.query_params.get("view")
+        if ACCESS_TOKEN:
+            forwarded["access_token"] = ACCESS_TOKEN
+        suffix = ("?" + urllib.parse.urlencode(forwarded)) if forwarded else ""
+        return BACKEND_URL + suffix
+
+    frame_url = _app_url()
     safe_frame_url = html.escape(frame_url, quote=True)
+    sign_in_url = html.escape(_app_url("login"), quote=True)
+    register_url = html.escape(_app_url("register"), quote=True)
 
     st.markdown(
         "<div style='height:52px;background:#ffffff;border-bottom:1px solid #e5e7eb;"
         "display:flex;align-items:center;justify-content:space-between;padding:0 18px;"
         "font-family:system-ui,-apple-system,sans-serif;'>"
         "<div style='font-weight:700;font-size:.95rem;color:#0f172a;'>IHS × Sehat Plus</div>"
+        "<div style='display:flex;gap:18px;align-items:center;'>"
+        f"<a href='{sign_in_url}' target='_blank' rel='noopener'"
+        "style='font-size:.82rem;color:#2563eb;text-decoration:none;font-weight:600;'>"
+        "Sign in ↗</a>"
+        f"<a href='{register_url}' target='_blank' rel='noopener'"
+        "style='font-size:.82rem;color:#2563eb;text-decoration:none;font-weight:600;'>"
+        "Request registration ↗</a>"
         f"<a href='{safe_frame_url}' target='_blank' rel='noopener'"
         "style='font-size:.82rem;color:#2563eb;text-decoration:none;font-weight:600;'>"
-        "Open full app ↗</a></div>",
+        "Open full app ↗</a></div></div>",
         unsafe_allow_html=True,
     )
     st.markdown(
